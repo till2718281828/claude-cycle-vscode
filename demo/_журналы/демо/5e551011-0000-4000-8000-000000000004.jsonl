@@ -1,0 +1,3 @@
+{"uuid": "0004-0", "sessionId": "5e551011-0000-4000-8000-000000000004", "timestamp": "2026-11-12T09:30:00", "cwd": "{demo}/Справочники", "type": "ai-title", "aiTitle": "Дубли контрагентов"}
+{"uuid": "0004-1", "sessionId": "5e551011-0000-4000-8000-000000000004", "timestamp": "2026-11-12T09:30:00", "cwd": "{demo}/Справочники", "type": "user", "message": {"role": "user", "content": "Найди дубли в списке контрагентов"}}
+{"uuid": "0004-2", "sessionId": "5e551011-0000-4000-8000-000000000004", "timestamp": "2026-11-12T09:45:00", "cwd": "{demo}/Справочники", "type": "assistant", "message": {"model": "claude-opus-5-5", "content": [{"type": "text", "text": "Готово."}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 23000, "cache_creation_input_tokens": 0}}}

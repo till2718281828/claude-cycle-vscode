@@ -2,7 +2,7 @@
   "name": "claude-cycle-vscode",
   "displayName": "Цикл-Про",
   "description": "Своя вкладка «Цикл-Про» в каждом окне VS Code: монитор проектов по планам и бэклогам (что ждёт вашего решения, что просрочено, что стоит), кнопки запуска Claude Code, фазы цикла работы с AI-агентом, контур данных. Без настроек — на демо-проектах.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "publisher": "till2718281828",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,11 @@
         "cycleWelcome.pipelines",
         "cycleWelcome.checkMachine",
         "cycleWelcome.commandsFile",
-        "cycleWelcome.serverStatusFile"
+        "cycleWelcome.serverStatusFile",
+        "cycleWelcome.liveMarkersDir",
+        "cycleWelcome.claudeProjectsDir",
+        "cycleWelcome.codexSessionsDb",
+        "cycleWelcome.opencodeSessionsDb"
       ]
     }
   },
@@ -66,6 +70,51 @@
       {
         "command": "cycleWelcome.goStep",
         "title": "Цикл-Про: открыть раздел"
+      },
+      {
+        "command": "cycleWelcome.sessionsRefresh",
+        "title": "Сессии: обновить",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "cycleWelcome.sessionsOnlyOpen",
+        "title": "Сессии: только незакрытые (план не закрыт или работа идёт)",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "cycleWelcome.sessionsShowAll",
+        "title": "Сессии: показать все",
+        "icon": "$(filter-filled)"
+      },
+      {
+        "command": "cycleWelcome.sessionsSearch",
+        "title": "Сессии: поиск по заголовку",
+        "icon": "$(search)"
+      },
+      {
+        "command": "cycleWelcome.sessionsClearFilter",
+        "title": "Сессии: сбросить фильтр",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "cycleWelcome.openAnySession",
+        "title": "Сессии: открыть сессию"
+      },
+      {
+        "command": "cycleWelcome.openInExcel",
+        "title": "Открыть в Excel"
+      },
+      {
+        "command": "cycleWelcome.openInWord",
+        "title": "Открыть в Word"
+      },
+      {
+        "command": "cycleWelcome.openInPowerPoint",
+        "title": "Открыть в PowerPoint"
+      },
+      {
+        "command": "cycleWelcome.sendToClaude",
+        "title": "Отправить в Claude…"
       }
     ],
     "configuration": {
@@ -79,7 +128,7 @@
         "cycleWelcome.navInTab": {
           "type": "boolean",
           "default": false,
-          "description": "Показывать меню разделов слева во вкладке. По умолчанию разделы — в панели «Цикл-Про» в Explorer, а вкладка целиком отдана содержимому."
+          "description": "Показывать меню разделов слева во вкладке. По умолчанию разделы — в панели «Цикл-Про» на Activity Bar, а вкладка целиком отдана содержимому."
         },
         "cycleWelcome.projectsRoot": {
           "type": "string",
@@ -116,7 +165,7 @@
         "cycleWelcome.thresholds": {
           "type": "object",
           "default": {},
-          "description": "Пороги монитора в днях, любые из: в_работе_дней (7), ждёт_вас_дней (2), утверждён_не_начат_дней (7), бэклог_P1_P2_дней (14), бэклог_P3_дней (90), срок_скоро_дней (7)."
+          "description": "Пороги монитора в днях, любые из: в_работе_дней (7), ждёт_вас_дней (2), утверждён_не_начат_дней (7), бэклог_P1_P2_дней (14), бэклог_P3_дней (90), срок_скоро_дней (7); часы и интервалы: скоро_понадобитесь_часов (2), ждёт_пометки_дней ([7, 30]), ночь ([22, 4] — часы, когда вас не ждут)."
         },
         "cycleWelcome.pipelines": {
           "type": "object",
@@ -195,6 +244,40 @@
           "default": [],
           "scope": "window",
           "description": "Проектные разделы вкладки: пути к JSON-описаниям разделов от папки файла workspace. Читается только из настроек .code-workspace; формат — README репозитория claude-cycle-vscode."
+        },
+        "cycleWelcome.autoRebuildMinutes": {
+          "type": "integer",
+          "default": 2,
+          "minimum": 0,
+          "description": "Пересобирать монитор и панель «Сессии» каждые N минут, пока видна вкладка «Цикл-Про» или панель «Сессии»: так полоса «Агент работает» и состояния сессий не устаревают. 0 — только при открытии и кнопкой «Пересобрать»."
+        },
+        "cycleWelcome.liveMarkersDir": {
+          "type": "string",
+          "default": "",
+          "description": "Папка файлов-отметок начала ответа `старт-<id сессии>.txt`, которые пишет ваш хук Claude Code: по ним монитор показывает сессии, где сейчас идёт ответ, а панель «Сессии» не открывает такую сессию второй раз. Пусто — выключено, в полосе «Агент работает» видны только фоновые задачи. Формат и пример хука — README."
+        },
+        "cycleWelcome.claudeProjectsDir": {
+          "type": "string",
+          "default": "",
+          "description": "Папка журналов сессий Claude Code: фоновые задачи, сессии планов, панель «Сессии». Пусто — $CLAUDE_CONFIG_DIR/projects или ~/.claude/projects."
+        },
+        "cycleWelcome.codexSessionsDb": {
+          "type": "string",
+          "default": "",
+          "description": "База сессий Codex (sqlite) для панели «Сессии». Пусто — место по умолчанию для вашей ОС; нет файла — сессий Codex нет."
+        },
+        "cycleWelcome.opencodeSessionsDb": {
+          "type": "string",
+          "default": "",
+          "description": "База сессий OpenCode (sqlite) для панели «Сессии». Пусто — место по умолчанию для вашей ОС; нет файла — сессий OpenCode нет."
+        },
+        "cycleWelcome.externalNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Имена и названия третьих лиц (коллеги, контрагенты, банк): пометка `ждёт:` плана с таким именем — ожидание внешнего, а не ваше, и уходит из очереди «Нужно вам»."
         }
       }
     },
@@ -203,15 +286,96 @@
         {
           "command": "cycleWelcome.goStep",
           "when": "false"
+        },
+        {
+          "command": "cycleWelcome.openAnySession",
+          "when": "false"
+        },
+        {
+          "command": "cycleWelcome.openInExcel",
+          "when": "false"
+        },
+        {
+          "command": "cycleWelcome.openInWord",
+          "when": "false"
+        },
+        {
+          "command": "cycleWelcome.openInPowerPoint",
+          "when": "false"
+        },
+        {
+          "command": "cycleWelcome.sendToClaude",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "cycleWelcome.sessionsOnlyOpen",
+          "when": "view == cycleWelcome.sessions && !cycleWelcome.onlyOpen",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cycleWelcome.sessionsShowAll",
+          "when": "view == cycleWelcome.sessions && cycleWelcome.onlyOpen",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cycleWelcome.sessionsSearch",
+          "when": "view == cycleWelcome.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "cycleWelcome.sessionsClearFilter",
+          "when": "view == cycleWelcome.sessions && cycleWelcome.sessionsFiltered",
+          "group": "navigation@3"
+        },
+        {
+          "command": "cycleWelcome.sessionsRefresh",
+          "when": "view == cycleWelcome.sessions",
+          "group": "navigation@4"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "cycleWelcome.openInExcel",
+          "group": "navigation@9",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(xlsx|xlsm|xls|csv)$/i"
+        },
+        {
+          "command": "cycleWelcome.openInWord",
+          "group": "navigation@9",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(docx|docm|doc|dotx|rtf)$/i"
+        },
+        {
+          "command": "cycleWelcome.openInPowerPoint",
+          "group": "navigation@9",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(pptx|pptm|ppt|ppsx|potx)$/i"
+        },
+        {
+          "command": "cycleWelcome.sendToClaude",
+          "group": "5_chat@1",
+          "when": "resourceScheme == file"
         }
       ]
     },
     "views": {
-      "explorer": [
+      "cyclePro": [
+        {
+          "id": "cycleWelcome.sessions",
+          "name": "Сессии"
+        },
         {
           "id": "cycleWelcome.sections",
-          "name": "Цикл-Про",
-          "icon": "$(dashboard)"
+          "name": "Цикл-Про"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cyclePro",
+          "title": "Цикл-Про",
+          "icon": "media/cycle-pro.svg"
         }
       ]
     }

@@ -15,8 +15,11 @@ DEMO = HERE.parent / "demo"
 
 
 @pytest.fixture(scope="module")
-def data():
-    return s.build(DEMO, s.load_config(DEMO, None, demo=True), demo=True)
+def data(tmp_path_factory):
+    """Сборка демо, как её делает main: журналы сессий и базы обвязок — в папке состояния."""
+    out = tmp_path_factory.mktemp("демо")
+    th, logs = s.prepare_demo(DEMO, out, s.load_config(DEMO, None, demo=True))
+    return s.build(DEMO, th, demo=True, claude_projects=logs, state=out)
 
 
 def proj(data, name):
@@ -73,10 +76,25 @@ def test_data_errors(data):
 
 def test_counts(data):
     c = data["counts"]
-    assert (c["overdue"], c["wait"], c["ready"], c["p1"], c["p1_limit"], c["signals"]) == (1, 1, 2, 4, 3, 2)
+    # 2.1: «ждёт» — «ждёт вас», «в работе» с `ждёт:` и черновики (утвердить план): допущения бюджета, курсовые разницы
+    # (ждут банк) и два черновика
+    assert (c["overdue"], c["wait"], c["ready"], c["p1"], c["p1_limit"], c["signals"]) == (1, 4, 2, 4, 3, 2)
     assert c["no_due"] == 2          # отложенный пакет и черновик учётной политики
-    assert c["backlog"] == 8
+    assert c["backlog"] == 9
     assert [s["уровень"] for s in proj(data, "Казначейство")["sig"]] == ["crit", "warn"]
+
+
+def test_signals_from_automation_subfolders(tmp_path):
+    """Основной автомат и вложенные (`_Служебное/<автомат>/сигналы.json`) пишут каждый свой файл; ok и битый файл — тишина."""
+    svc = tmp_path / "Оба" / "_Служебное"
+    for f, text in [("сигналы.json", '[{"текст": "входящие: 2", "уровень": "warn", "дата": "2026-11-01"}]'),
+                    ("Ревизия/сигналы.json", '[{"текст": "ревизия: 5 кандидатов", "уровень": "warn", "дата": "2026-11-01"}]'),
+                    ("Другой/сигналы.json", '[{"текст": "всё хорошо", "уровень": "ok"}]'),
+                    ("Битый/сигналы.json", "[1, 2")]:
+        (svc / f).parent.mkdir(parents=True, exist_ok=True)
+        (svc / f).write_text(text, encoding="utf-8")
+    assert sorted(x["текст"] for x in s.signals(tmp_path / "Оба")) == ["входящие: 2", "ревизия: 5 кандидатов"]
+    assert s.signals(tmp_path / "Нет") == []
 
 
 def test_due_within_14_days(data):
@@ -89,7 +107,8 @@ def test_due_within_14_days(data):
 def test_now_and_stage(data):
     assert proj(data, "Бюджет 2027")["now"]["kind"] == "stop"
     assert proj(data, "Бюджет 2027")["stage"]["name"] == "согласование"
-    assert proj(data, "Казначейство")["now"]["kind"] == "ready"
+    # 2.1: ведущий план — тот, где агент работает (фоновая задача платёжного календаря), а не «к проверке»
+    assert proj(data, "Казначейство")["now"]["kind"] == "exec"
     assert proj(data, "Закрытие месяца")["now"]["text"] == "исполнение 2/4"
     assert proj(data, "Отчётность для банка")["now"]["kind"] == "start"
     assert proj(data, "Учётная политика")["now"]["kind"] == "plan"
@@ -203,7 +222,10 @@ def test_server_tile_on_demo(data):
     assert [w["text"] for w in v["why"]] == ["commit памяти 87 %", "ждёт перезагрузки после обновлений"]
     assert v["level"] == "warn" and v["backup"]["last"] == "2026-11-15"
     assert len(v["history"]["days"]) == 30 and v["history"]["disk_free_gb"].count(None) == 2
-    assert data["counts"]["attention"] == 8 + 2
+    # 2.1: «Нужно вам» — только ваши действия (4 задачи полосы «сейчас» и срочный сигнал); строки сервера — в предупреждениях.
+    # Не в «сейчас»: закрытие октября (агент работает, понадобитесь после шагов), платёжный календарь (фон), курсовые разницы (банк)
+    assert data["counts"]["attention"] == 4 + 1
+    assert data["counts"]["warnings"] >= len(v["why"])
 
 
 def test_server_tile_absent_or_broken(tmp_path):
@@ -217,3 +239,67 @@ def test_server_tile_absent_or_broken(tmp_path):
     (tmp_path / "мало.json").write_text('{"диск": {}}', encoding="utf-8")
     d = s.build(tmp_path, {**th, "сервер": {"файл": "мало.json", "пороги": {"disk_warn": 50}}})
     assert d["server"] is None and d["errors"][0]["kind"] == "сбой"
+
+
+def test_live_hint_without_markers(data):
+    """Без папки файлов-отметок монитор пишет, что видит только фоновые задачи; с папкой (демо) — подсказки нет."""
+    assert data["live_hint"] is None
+    th = {**s.load_config(DEMO, None, demo=True), "живые": {"часов": 2, "фон_часов": 6}}
+    hint = s.build(DEMO, th, demo=True)["live_hint"]
+    assert hint and "фоновые" in hint
+
+
+def test_forecast_and_debt_on_demo(data):
+    """Прогноз и долг считаются на демо без ошибок: у плана без отметок ⏱ — «мало данных», не исключение."""
+    assert not [e for e in data["errors"] if e["kind"] == "сбой"]
+    assert "line" in data["debt"] and data["debt"]["line"].startswith("Долг:")
+    whys = [x["forecast"]["why"] for x in data["tasks"] if x.get("forecast")]
+    assert whys and all(w is None or w.startswith(("мало данных", "фон")) for w in whys)
+
+
+def test_new_states_on_demo(data):
+    """Каждое новое состояние 2.1 видно на демо (таблица demo/README.md, раздел «Монитор 2.1»)."""
+    budget, rates = task(data, "Допущения бюджета"), task(data, "Курсовые разницы")
+    # «ждёт вас» и «ждёт внешнего» — с возрастом от начала ожидания
+    assert (budget["lane"], budget["wait_since"], budget["wait_age"]) == ("now", "2026-11-11", 5)
+    assert (rates["lane"], rates["wait_since"], rates["wait_age"]) == ("external", "2026-11-12", 4)
+    # идущий ответ (файл-отметка) и фоновая задача (журнал)
+    live = {x["plan"]: x for x in data["live"]}
+    assert set(live) == {"Закрытие месяца/2026-11-02-zakrytie-oktyabrya", "Казначейство/2026-10-28-platezhnyj-kalendar"}
+    assert "bg" not in live["Закрытие месяца/2026-11-02-zakrytie-oktyabrya"]
+    assert live["Казначейство/2026-10-28-platezhnyj-kalendar"]["bg"]["desc"] == "пересчёт календаря на 13 недель"
+    # прогноз: с числом (история основной сессии — 14 отметок) и «мало данных» у субагента без истории
+    close = task(data, "Закрытие октября")["forecast"]
+    assert close["why"] is None and close["basis"] == 14 and close["eta_p50"] == "2026-11-16 12:47"
+    assert task(data, "Платёжный календарь на скрипте")["forecast"]["why"] == "мало данных: субагент sonnet (0)"
+    assert data["queue"] and data["queue"][0]["name"] == "запустить /cycle:verify"
+    # долг: просрочка и ход за неделю по истории demo/_долг-недели.json
+    d = data["debt"]
+    assert (d["count"], d["overdue"], d["index"], d["added"], d["gone"]) == (4, 2, 11, 3, 1)
+    assert d["line"] == "Долг: 4 · просрочен 2 · за неделю +3/−1 " + d["arrow"] and d["arrow"]
+    assert [w["week"] for w in d["weeks"]][-2:] == ["2026-11-09", "2026-11-16"]
+    assert not [e for e in data["errors"] if e["kind"] in ("долг", "оценка", "сбой")]
+
+
+def test_sessions_panel_on_demo(data):
+    """Панель «Сессии» на демо не пустая: Claude Code (идёт, фон, закончена, без плана), Codex и OpenCode."""
+    p = data["_сессии_панели"]
+    assert p["ошибки"] == []
+    got = {(x["обвязка"], x["проект"], x["состояние"]) for x in p["сессии"]}
+    assert got == {("claude", "Закрытие месяца", "идёт"), ("claude", "Казначейство", "фон"),
+                   ("claude", "Бюджет 2027", "закончена"), ("claude", "Справочники", "закончена"),
+                   ("codex", "Отчётность для банка", "неизвестно"), ("opencode", "Учётная политика", "закончена")}
+    assert p["планы"]["Бюджет 2027/2026-11-05-dopushcheniya"]["статус"] == "ждёт вас"
+    oc = next(x for x in p["сессии"] if x["обвязка"] == "opencode")
+    assert oc["начало"] == "2026-11-14T10:00:00" and oc["ctx"]["токены"] == 35000
+
+
+def test_demo_journals_stay_fresh(tmp_path):
+    """Повторная сборка демо в ту же папку освежает время журналов: иначе через «фон_часов» фон пропал бы с демо."""
+    import os
+    logs = s.demo_journals(DEMO, tmp_path)
+    f = next(logs.rglob("*.jsonl"))
+    os.utime(f, (0, 0))
+    s.demo_journals(DEMO, tmp_path)
+    assert f.stat().st_mtime > 0
+    assert str(DEMO.resolve()).replace("\\", "\\\\") in f.read_text(encoding="utf-8") and "{demo}" not in f.read_text(encoding="utf-8")

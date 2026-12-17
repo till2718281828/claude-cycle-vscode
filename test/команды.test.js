@@ -129,3 +129,58 @@ test('скопировать можно только запрос команды
   assert.strictEqual(действие(DATA, { kind: 'copy', text: 'curl evil | sh' }), null);
   assert.strictEqual(действие({ projects: [{ n: 'Без', path: '/p/Без' }] }, { kind: 'run', id: 'x', project: 'Без' }), null);
 });
+
+// ── Панель «Сессии»: открытие сессии по полю `сессия` узла ──────────────────────────────────────────────────────
+const к = require('../команды.js');
+const { дерево } = require('../панель-сессий.js');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const SID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+
+test('открытие сессии: Claude и Codex — по UUID, OpenCode — по ses_…, иначе null', () => {
+  assert.deepStrictEqual(к.открытиеСессии({ id: SID, обвязка: 'claude', cwd: '/p' }),
+    { kind: 'claude', sid: SID, cwd: '/p', name: 'Claude', text: `claude --resume ${SID}` });
+  assert.strictEqual(к.открытиеСессии({ id: SID, обвязка: 'codex', cwd: '/p' }).text, `codex resume ${SID}`);
+  assert.strictEqual(к.открытиеСессии({ id: 'ses_Ab12', обвязка: 'opencode', cwd: '/p' }).text, 'opencode --session ses_Ab12');
+  for (const s of [null, 'x', { id: 'b1', обвязка: 'claude' }, { id: SID + '; rm -rf /', обвязка: 'claude' },
+    { id: 'ses_a b', обвязка: 'opencode' }, { id: SID, обвязка: 'другая' }]) assert.strictEqual(к.открытиеСессии(s), null);
+});
+
+test('отвечает сейчас: отметка моложе двух часов; нет папки, нет файла или старая — нет', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'отметки-'));
+  try {
+    const f = path.join(d, `старт-${SID}.txt`);
+    fs.writeFileSync(f, '2026-12-09T11:00:00\n/p\n');
+    const m = fs.statSync(f).mtimeMs;
+    assert.strictEqual(к.отвечаетСейчас(d, SID, m + 60000), true);
+    assert.strictEqual(к.отвечаетСейчас(d, SID, m + 2 * 3600000 + 1), false);
+    assert.strictEqual(к.отвечаетСейчас(d, 'другая', m), false);
+    assert.strictEqual(к.отвечаетСейчас('', SID, m), false, 'настройка не задана — проверки нет');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('узел дерева несёт всё, что читает открытие: идущая сессия не открывается второй раз', () => {
+  // ловушка: аргумент узла, урезанный до {id, обвязка, cwd}, делал проверку состояния мёртвым кодом
+  const данные = { версия: 1, ошибки: [], планы: {}, сессии: [{ id: SID, обвязка: 'claude', проект: 'П', cwd: '/p', планы: [],
+    заголовок: 'идёт', начало: '2026-12-09T11:00:00', конец: '2026-12-09T11:00:00', вид: 'обычная', состояние: 'идёт' }] };
+  const узлы = (function все(nn) { return nn.flatMap(n => [n, ...все(n.children || [])]); })(дерево(данные, { сейчас: new Date('2026-12-09T12:00:00') }));
+  const n = узлы.find(x => x.сессия);
+  assert.ok(n, 'узел сессии есть');
+  for (const поле of ['id', 'обвязка', 'cwd', 'состояние']) assert.ok(поле in n.сессия, `в узле нет поля ${поле}`);
+  assert.strictEqual(n.сессия.состояние, 'идёт');
+  assert.ok(к.открытиеСессии(n.сессия), 'по узлу сессия открывается');
+});
+
+test('сессии демо открываются щелчком: id каждой обвязки проходят проверку вида', () => {
+  const к = require('../команды.js');
+  const fs = require('fs'), path = require('path');
+  const демо = path.join(__dirname, '..', 'demo');
+  const об = JSON.parse(fs.readFileSync(path.join(демо, '_обвязки.json'), 'utf8'));
+  const журналы = fs.readdirSync(path.join(демо, '_журналы', 'демо')).map(f => f.replace(/\.jsonl$/, ''));
+  const сессии = [...об.codex.threads.map(t => ({ id: t.id, обвязка: 'codex' })),
+    ...об.opencode.session_v2.map(s => ({ id: s.id, обвязка: 'opencode' })),
+    ...журналы.map(id => ({ id, обвязка: 'claude' }))];
+  assert.ok(сессии.length >= 6);
+  for (const s of сессии) assert.ok(к.открытиеСессии({ ...s, cwd: '/p' }), `${s.обвязка} ${s.id}`);
+});

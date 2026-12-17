@@ -70,3 +70,50 @@ test('плитка сервера: путь к файлу состояния —
   assert.deepStrictEqual(н.конфигМонитора(из({ serverStatusFile: ' сервер/состояние.json ' }), false).сервер, { файл: 'сервер/состояние.json' });
   assert.strictEqual(н.конфигМонитора(из({}), false).сервер, undefined);
 });
+
+test('сессии и живые ответы: настройки 2.1 — в ключи сборщика', () => {
+  const c = н.конфигМонитора(из({
+    liveMarkersDir: ' /отметки ', claudeProjectsDir: '/журналы', codexSessionsDb: '/codex.sqlite',
+    opencodeSessionsDb: '/opencode.db', externalNames: ['Иванов', ' ', 'банк', 3],
+  }), false);
+  assert.strictEqual(c.журналы, '/журналы');
+  assert.deepStrictEqual(c.панель_сессий, { codex: '/codex.sqlite', opencode: '/opencode.db' });
+  assert.deepStrictEqual(c.внешнее, ['Иванов', 'банк']);
+  assert.strictEqual(c.живые.старты, '/отметки');
+});
+
+test('«живые» и «панель_сессий» уходят целиком: сборщик не сливает вложенное, пороги часов не теряются', () => {
+  const c = н.конфигМонитора(из({ liveMarkersDir: '/отметки' }), false);
+  assert.deepStrictEqual(c.живые, { старты: '/отметки', часов: 2, фон_часов: 6 });
+  assert.deepStrictEqual(н.конфигМонитора(из({ codexSessionsDb: '/c.sqlite' }), false).панель_сессий, { codex: '/c.sqlite', opencode: '' });
+  assert.deepStrictEqual(н.конфигМонитора(из({ opencodeSessionsDb: '/o.db' }), false).панель_сессий, { codex: '', opencode: '/o.db' });
+});
+
+test('пустые настройки 2.1 не передаются; демо — без настроек', () => {
+  const пусто = { liveMarkersDir: ' ', claudeProjectsDir: '', codexSessionsDb: '', opencodeSessionsDb: '  ', externalNames: [''] };
+  assert.deepStrictEqual(н.конфигМонитора(из(пусто), false), { личные: [], не_показывать: [] });
+  assert.strictEqual(н.конфигМонитора(из({ liveMarkersDir: '/отметки', externalNames: ['банк'] }), true), null);
+});
+
+test('пороги 2.1: часы «скоро понадобитесь», пары «ждёт пометки» и «ночь» — только корректные', () => {
+  const c = н.конфигМонитора(из({ thresholds: { скоро_понадобитесь_часов: 3, ждёт_пометки_дней: [5, 20], ночь: [23, 6] } }), false);
+  assert.strictEqual(c.скоро_понадобитесь_часов, 3);
+  assert.deepStrictEqual(c.ждёт_пометки_дней, [5, 20]);
+  assert.deepStrictEqual(c.ночь, [23, 6]);
+  const плохо = н.конфигМонитора(из({ thresholds: { ждёт_пометки_дней: [5], ночь: [22, 25], скоро_понадобитесь_часов: 1.5 } }), false);
+  assert.deepStrictEqual(плохо, { личные: [], не_показывать: [] });
+});
+
+test('папка отметок и пересборка по таймеру', () => {
+  assert.strictEqual(н.папкаОтметок(из({ liveMarkersDir: ' /отметки ' })), '/отметки');
+  assert.strictEqual(н.папкаОтметок(из({})), '');
+  // значение из README: ~ — домашняя папка, как у сборщика (os.path.expanduser)
+  const дом = path.resolve('/дом');
+  assert.strictEqual(н.папкаОтметок(из({ liveMarkersDir: '~/.claude/отметки-ответа' }), дом), path.join(дом, '.claude', 'отметки-ответа'));
+  assert.strictEqual(н.папкаОтметок(из({ liveMarkersDir: '~' }), дом), дом);
+  // относительный — от папки проектов, без неё проверки нет
+  assert.strictEqual(н.папкаОтметок(из({ liveMarkersDir: '_отметки', projectsRoot: абс })), path.join(абс, '_отметки'));
+  assert.strictEqual(н.папкаОтметок(из({ liveMarkersDir: '_отметки' })), '');
+  assert.strictEqual(н.автосборкаМс(из({ autoRebuildMinutes: 2 })), 120000);
+  for (const v of [0, -1, undefined, '5', NaN]) assert.strictEqual(н.автосборкаМс(из({ autoRebuildMinutes: v })), 0, String(v));
+});

@@ -1,6 +1,8 @@
 // Мост действий «Монитора проектов»: что вкладка просит сделать → проверенное действие.
 // Webview присылает только id и имена; файлы, команды и окна берутся из данных монитора (пульт-данные.json),
 // поэтому подменённый запрос или чужой путь из webview не исполняется. Чистые функции — тесты в test/команды.test.js.
+const fs = require('fs');
+const path = require('path');
 
 // Пути сравниваются без учёта регистра и вида разделителя: данные пишет Python на любой ОС.
 const norm = p => String(p || '').replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
@@ -15,8 +17,10 @@ function отПроекта(file, base) {
 function командаЗадачи(task, project) {
   if (!task || task.st === 'бэклог' || !task.file) return null;
   const rel = отПроекта(task.file, project && project.path);
-  const [id, title, skill] = task.ready && task.verified ? ['close', 'Закрыть: /cycle:close-task', '/cycle:close-task']
-    : task.ready ? ['verify', 'Проверить: /cycle:verify', '/cycle:verify']
+  // next считает сборщик (собрать.py); данные без него — по ready/verified, как nextKey рендерера
+  const next = task.next !== undefined ? task.next : task.ready ? (task.verified ? 'close' : 'verify') : null;
+  const [id, title, skill] = next === 'close' || next === 'admit' ? ['close', 'Закрыть: /cycle:close-task', '/cycle:close-task']
+    : next === 'verify' ? ['verify', 'Проверить: /cycle:verify', '/cycle:verify']
     : task.st === 'черновик' ? ['plan', 'План: /cycle:plan-task', '/cycle:plan-task']
       : ['execute', 'Продолжить: /cycle:execute', '/cycle:execute'];
   return { id, title, prompt: `${skill} ${rel}`, task: task.id };
@@ -117,4 +121,27 @@ function командаТерминала(prompt, shell = 'pwsh') {
 // Вопрос «Запустить?» — только у команды с пометкой «подтвердить».
 const нуженВопрос = c => Boolean(c && c.confirm);
 
-module.exports = { действие, способЗапуска, оболочка, командаТерминала, командаЗадачи, нуженВопрос };
+// Панель «Сессии»: как продолжить сессию по полю `сессия` узла ({id, обвязка, cwd, состояние}). id проверяется по виду
+// обвязки — в команду терминала попадает только он, поэтому кавычки оболочки не нужны. Неизвестное — null.
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const OPENCODE_ID = /^ses_[A-Za-z0-9]+$/;
+const командаСессии = sid => `claude --resume ${sid}`;
+function открытиеСессии(s) {
+  if (!s || typeof s !== 'object') return null;
+  const id = String(s.id || ''), cwd = String(s.cwd || '');
+  if (s.обвязка === 'claude' && UUID.test(id)) return { kind: 'claude', sid: id, cwd, name: 'Claude', text: командаСессии(id) };
+  if (s.обвязка === 'codex' && UUID.test(id)) return { kind: 'terminal', sid: id, cwd, name: 'Codex', text: `codex resume ${id}` };
+  if (s.обвязка === 'opencode' && OPENCODE_ID.test(id)) return { kind: 'terminal', sid: id, cwd, name: 'OpenCode', text: `opencode --session ${id}` };
+  return null;
+}
+
+// Сессия отвечает сейчас: в папке отметок (настройка cycleWelcome.liveMarkersDir) лежит `старт-<id>.txt` моложе
+// двух часов — хук пишет его на начале ответа и удаляет на Stop; старше — зависшая отметка, не ответ. Папки нет — false.
+const ОТВЕТ_МС = 2 * 3600000;
+function отвечаетСейчас(папка, sid, now) {
+  if (!папка) return false;
+  try { return now - fs.statSync(path.join(папка, `старт-${sid}.txt`)).mtimeMs < ОТВЕТ_МС; } catch (e) { return false; }
+}
+
+module.exports = { действие, способЗапуска, оболочка, командаТерминала, командаЗадачи, нуженВопрос,
+  открытиеСессии, отвечаетСейчас, командаСессии };

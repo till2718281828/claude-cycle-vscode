@@ -70,3 +70,56 @@ test('в репозитории нет личных путей', () => {
   }
   assert.deepStrictEqual(найдено, []);
 });
+
+// Команды из кода: extension.js и модули, которые он регистрирует (меню Explorer).
+const зарегистрированы = new Set(['extension.js', 'меню-проводника.js'].flatMap(f =>
+  [...fs.readFileSync(path.join(корень, f), 'utf8').matchAll(/registerCommand\('([^']+)'/g)].map(m => m[1])));
+
+test('каждая команда package.json зарегистрирована в коде, и каждая зарегистрированная — объявлена (кроме служебных)', () => {
+  const объявлены = new Set(pkg.contributes.commands.map(c => c.command));
+  for (const к of объявлены) assert.ok(зарегистрированы.has(к), `${к} объявлена, но не зарегистрирована`);
+  for (const к of зарегистрированы) if (!SERVICE.has(к)) assert.ok(объявлены.has(к), `${к} зарегистрирована, но не объявлена`);
+});
+
+test('пункты меню ссылаются на объявленные команды', () => {
+  const объявлены = new Set(pkg.contributes.commands.map(c => c.command));
+  for (const [где, пункты] of Object.entries(pkg.contributes.menus)) {
+    for (const п of пункты) assert.ok(объявлены.has(п.command), `${где}: ${п.command} не объявлена`);
+  }
+});
+
+test('меню Explorer: Office программой по умолчанию и «Отправить в Claude…», без xlsx-review; в палитре их нет', () => {
+  const пункты = pkg.contributes.menus['explorer/context'];
+  const по = id => пункты.find(п => п.command === 'cycleWelcome.' + id);
+  const офис = (id, ext) => {
+    assert.strictEqual(по(id).group, 'navigation@9', id);
+    assert.strictEqual(по(id).when, `resourceScheme == file && resourceExtname =~ /^\\.(${ext})$/i`, id);
+  };
+  офис('openInExcel', 'xlsx|xlsm|xls|csv');
+  офис('openInWord', 'docx|docm|doc|dotx|rtf');
+  офис('openInPowerPoint', 'pptx|pptm|ppt|ppsx|potx');
+  assert.deepStrictEqual(по('sendToClaude'), { command: 'cycleWelcome.sendToClaude', group: '5_chat@1', when: 'resourceScheme == file' });
+  assert.strictEqual(пункты.length, 4);
+  const титулы = Object.fromEntries(pkg.contributes.commands.map(c => [c.command, c.title]));
+  assert.deepStrictEqual(['openInExcel', 'openInWord', 'openInPowerPoint', 'sendToClaude'].map(k => титулы['cycleWelcome.' + k]),
+    ['Открыть в Excel', 'Открыть в Word', 'Открыть в PowerPoint', 'Отправить в Claude…']);
+  const скрыты = new Set(pkg.contributes.menus.commandPalette.filter(п => п.when === 'false').map(п => п.command));
+  for (const k of ['openInExcel', 'openInWord', 'openInPowerPoint', 'sendToClaude', 'openAnySession']) assert.ok(скрыты.has('cycleWelcome.' + k), k);
+  assert.ok(!pkg.contributes.keybindings, 'сочетаний клавиш нет');
+  assert.ok(!JSON.stringify(pkg).includes('xlsxReview') && !JSON.stringify(pkg).includes('pasteFromWindows'));
+});
+
+test('своя иконка на Activity Bar: «Сессии» сверху, разделы вкладки ниже', () => {
+  const [конт] = pkg.contributes.viewsContainers.activitybar;
+  assert.ok(fs.existsSync(path.join(корень, конт.icon)), конт.icon);
+  assert.deepStrictEqual(pkg.contributes.views[конт.id].map(v => v.id), ['cycleWelcome.sessions', 'cycleWelcome.sections']);
+  assert.strictEqual(pkg.contributes.views.explorer, undefined);
+});
+
+test('настройки 2.1: без значений по умолчанию с личным, пути — только пользовательские', () => {
+  for (const k of ['liveMarkersDir', 'claudeProjectsDir', 'codexSessionsDb', 'opencodeSessionsDb']) assert.strictEqual(props['cycleWelcome.' + k].default, '', k);
+  assert.deepStrictEqual(props['cycleWelcome.externalNames'].default, []);
+  assert.strictEqual(props['cycleWelcome.autoRebuildMinutes'].default, 2);
+  const ограничены = new Set(pkg.capabilities.untrustedWorkspaces.restrictedConfigurations);
+  for (const k of ['liveMarkersDir', 'claudeProjectsDir', 'codexSessionsDb', 'opencodeSessionsDb']) assert.ok(ограничены.has('cycleWelcome.' + k), k);
+});

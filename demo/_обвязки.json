@@ -1,0 +1,58 @@
+{
+ "codex": {
+  "threads": [
+   {
+    "id": "019a7c2e-0000-7000-8000-00000000c0d1",
+    "rollout_path": null,
+    "created_at": null,
+    "updated_at": null,
+    "source": "cli",
+    "cwd": "{demo}/Отчётность для банка",
+    "title": "Проверка формул ковенантов",
+    "tokens_used": 0,
+    "archived": 0,
+    "first_user_message": "Проверь формулы ковенантов по договору",
+    "model": "gpt-5.5",
+    "thread_source": "user",
+    "created_at_ms": "@2026-11-15T14:00:00",
+    "updated_at_ms": "@2026-11-15T14:35:00"
+   }
+  ]
+ },
+ "opencode": {
+  "session_v2": [
+   {
+    "id": "ses_demo0001",
+    "parent_id": null,
+    "directory": "{demo}/Учётная политика",
+    "title": "Редакция учётной политики 2027",
+    "model": "{}",
+    "time_created": "@2026-11-14T10:00:00",
+    "time_updated": "@2026-11-14T10:50:00",
+    "time_busy": "@2026-11-14T10:49:00",
+    "time_idle": "@2026-11-14T10:50:00",
+    "time_archived": null
+   }
+  ],
+  "session_message": [
+   {
+    "id": "m1",
+    "session_id": "ses_demo0001",
+    "type": "user",
+    "seq": 1,
+    "time_created": "@2026-11-14T10:00:00",
+    "time_updated": "@2026-11-14T10:00:00",
+    "data": "{\"text\": \"Что меняется в учётной политике с 2027 года?\"}"
+   },
+   {
+    "id": "m2",
+    "session_id": "ses_demo0001",
+    "type": "assistant",
+    "seq": 2,
+    "time_created": "@2026-11-14T10:50:00",
+    "time_updated": "@2026-11-14T10:50:00",
+    "data": "{\"model\": {\"id\": \"glm-5\"}, \"tokens\": {\"input\": 4000, \"cache\": {\"read\": 31000, \"write\": 0}}}"
+   }
+  ]
+ }
+}

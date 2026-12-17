@@ -11,6 +11,8 @@ const настройки = require('./настройки.js');
 const команды = require('./команды.js');
 const источники = require('./источники.js');
 const панель = require('./панель-разделов.js');
+const сессииПанели = require('./панель-сессий.js');
+const меню = require('./меню-проводника.js');
 const { FIRST, STEPS, ALIAS, ALLOWED } = require('./встроенные-разделы.js');
 
 const VIEW = 'cycleWelcome.panel';
@@ -35,9 +37,9 @@ const LEGEND_MAP = '<div class="legend"><span>—&#9656; данные</span>' +
 
 let panel;
 let steps = STEPS;   // STEPS + проектные разделы окна, пересобирается в render()
-let current = FIRST; // раздел, открытый во вкладке (сообщает webview) — его выделяет панель в Explorer
+let current = FIRST; // раздел, открытый во вкладке (сообщает webview) — его выделяет панель «Цикл-Про»
 let pending = null;  // раздел, на который перейти, когда webview загрузится (сообщение go могло уйти раньше слушателя)
-let sections, sectionsView;   // панель «Цикл-Про» в Explorer: провайдер дерева и её вид
+let sections, sectionsView;   // панель «Цикл-Про» на Activity Bar: провайдер дерева и её вид
 
 // Проектные разделы — только из настройки уровня workspace (файл .code-workspace), пользовательская не считается.
 // Пути в настройке — от папки файла workspace.
@@ -46,21 +48,20 @@ function projectSteps() {
   if (!Array.isArray(list) || !list.length) return [];
   const wf = vscode.workspace.workspaceFile;   // папка без .code-workspace — проектных разделов нет
   if (!wf || wf.scheme !== 'file') return [];
-  const builtin = new Set(STEPS.map(s => s.id));
-  return list.map(f => {
-    const s = разделы.загрузить(path.resolve(path.dirname(wf.fsPath), String(f)));
-    // id встроенного раздела у проектного — два одинаковых id на вкладке; показать как ошибку
-    if (builtin.has(s.id)) return { id: 'project-dup-' + s.id, title: s.title, after: s.after, project: true,
-      error: 'id занят встроенным разделом', win: path.basename(wf.fsPath, '.code-workspace'),
-      text: `не прочитан ${f}: id «${s.id}» занят встроенным разделом` };
-    return { ...s, after: ALIAS[s.after] || s.after, project: true, owner: path.basename(path.dirname(wf.fsPath)),
-      win: path.basename(wf.fsPath, '.code-workspace') };
-  });
+  const owner = path.basename(path.dirname(wf.fsPath)), win = path.basename(wf.fsPath, '.code-workspace');
+  // один файл, названный в настройке дважды (другой регистр буквы диска или букв в имени), читается один раз:
+  // иначе вторая копия была бы разделом-ошибкой «занят проектным разделом выше по списку»
+  const пути = разделы.без_повторов(list.map(f => path.resolve(path.dirname(wf.fsPath), String(f))));
+  // повтор id (со встроенным разделом, с прежним id пункта из ALIAS или с проектным выше по списку) —
+  // раздел-ошибка: иначе на вкладке два <section id>, и переход по id открывает не тот раздел. Прежние id заняты
+  // потому, что go() вкладки подставляет вместо них встроенный раздел — проектный с таким id не открыть
+  return разделы.пометить_дубли(пути.map(разделы.загрузить), [...STEPS.map(s => s.id), ...Object.keys(ALIAS)])
+    .map(s => ({ ...s, after: ALIAS[s.after] || s.after, project: true, owner, win }));
 }
 
 const windowSteps = () => разделы.вставить(STEPS, projectSteps());
 
-// Панель «Цикл-Про» в Explorer: разделы вкладки деревом; щелчок — cycleWelcome.goStep.
+// Панель «Цикл-Про» на Activity Bar: разделы вкладки деревом; щелчок — cycleWelcome.goStep.
 // Узлы — кэш, пересобираемый только в refresh(): reveal() ищет тот же объект, что VS Code получил из getChildren.
 class Sections {
   constructor() {
@@ -128,10 +129,11 @@ const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 // «Пересобрать»: python пульт/собрать.py --root <папка проектов> --out <служебная папка> [--config …] --quiet.
 // Новые данные вкладка получает через слежение за файлом (watchPult). Сборка упала — сама больше не повторяется
 // до кнопки «Пересобрать» (autoFailed).
-let rebuilding = null, autoFailed = false;
+let rebuilding = null, autoFailed = false, lastBuild = 0;
 function rebuildPult() {
   if (rebuilding) return rebuilding;
   autoFailed = false;
+  lastBuild = Date.now();
   const r = корень();
   const args = [path.join(pultDir(), 'собрать.py'), '--root', r.путь, '--out', STORE, '--quiet'];
   if (r.демо) args.push('--demo');
@@ -177,6 +179,104 @@ function watchPult(context) {
     postPult();
   });
   context.subscriptions.push({ dispose: () => fs.unwatchFile(f) });
+}
+
+// Пересборка по таймеру (cycleWelcome.autoRebuildMinutes, 0 — выкл.): хука, который пересобирает монитор по событиям
+// сессий, у расширения нет, поэтому полоса «Агент работает» и состояния в панели «Сессии» обновляются так — пока видна
+// вкладка или панель «Сессии». Сборка упала — таймер ждёт кнопки «Пересобрать» (autoFailed).
+const AUTO_TICK_MS = 30000;
+function autoRebuild(context) {
+  const timer = setInterval(() => {
+    const every = настройки.автосборкаМс(get);
+    if (!every || autoFailed || rebuilding) return;
+    const seen = (panel && panel.visible) || (sessionsView && sessionsView.visible);
+    if (seen && Date.now() - lastBuild >= every) rebuildPult();
+  }, AUTO_TICK_MS);
+  context.subscriptions.push({ dispose: () => clearInterval(timer) });
+}
+
+// ── Панель «Сессии»: сессии Claude Code, Codex и OpenCode деревом проект → план → сессия ──────────────────────────
+// Данные — сессии-данные.json в служебной папке (пишет собрать.py тем же прогоном, что монитор; формат —
+// пульт/сессии-данные-формат.md). Узлы строит чистый модуль панель-сессий.js; фильтры — в памяти окна до перезапуска.
+const sessionsFile = () => path.join(STORE, 'сессии-данные.json');
+function sessionsData() {
+  try { return JSON.parse(fs.readFileSync(sessionsFile(), 'utf8')); } catch (e) { return null; }
+}
+class Sessions {
+  constructor() {
+    this.emitter = new vscode.EventEmitter(); this.onDidChangeTreeData = this.emitter.event;
+    this.filter = { незакрытые: false, поиск: '' };
+    this.nodes = [];
+  }
+  build() { return сессииПанели.дерево(sessionsData(), { ...this.filter, сейчас: new Date() }); }
+  refresh() { this.nodes = this.build(); this.emitter.fire(); }
+  getChildren(n) {
+    if (!n && !this.nodes.length) this.nodes = this.build();
+    return n ? n.children || [] : this.nodes;
+  }
+  getTreeItem(n) {
+    const C = vscode.TreeItemCollapsibleState;
+    const state = n.children && n.children.length ? (n.collapsed === 'expanded' ? C.Expanded : C.Collapsed) : C.None;
+    const it = new vscode.TreeItem(n.label, state);
+    it.id = n.id + (state === C.None ? '' : '#' + n.collapsed);   // смена фильтра раскрывает ветки заново
+    it.description = n.description || undefined;
+    if (n.tooltip) it.tooltip = new vscode.MarkdownString(n.tooltip);
+    if (n.icon) it.iconPath = new vscode.ThemeIcon(n.icon.id, n.icon.color ? new vscode.ThemeColor(n.icon.color) : undefined);
+    // В аргумент — поле `сессия` узла целиком: openAnySession читает id, обвязку, cwd и состояние (тест узла)
+    if (n.сессия) it.command = { command: 'cycleWelcome.openAnySession', title: 'Открыть сессию', arguments: [n.сессия] };
+    else if (n.действие === 'обновить') it.command = { command: 'cycleWelcome.sessionsRefresh', title: 'Обновить' };
+    return it;
+  }
+}
+let sessionsTree = null, sessionsView = null;
+function showFilter() {
+  const f = sessionsTree.filter, parts = [];
+  if (f.незакрытые) parts.push('только незакрытые');
+  if (f.поиск) parts.push(`поиск «${f.поиск}»`);
+  sessionsView.message = parts.length ? 'Фильтр: ' + parts.join(', ') : undefined;
+  vscode.commands.executeCommand('setContext', 'cycleWelcome.onlyOpen', f.незакрытые);
+  vscode.commands.executeCommand('setContext', 'cycleWelcome.sessionsFiltered', parts.length > 0);
+  sessionsTree.refresh();
+}
+async function askSearch() {
+  const text = await vscode.window.showInputBox({ prompt: 'Поиск по заголовку сессии и плана', value: sessionsTree.filter.поиск, placeHolder: 'часть заголовка' });
+  if (text === undefined) return;
+  sessionsTree.filter.поиск = text.trim();
+  showFilter();
+}
+function watchSessions(context) {
+  const f = sessionsFile();
+  fs.watchFile(f, { interval: 2000 }, (cur, prev) => { if (cur.mtimeMs !== prev.mtimeMs && sessionsTree) sessionsTree.refresh(); });
+  context.subscriptions.push({ dispose: () => fs.unwatchFile(f) });
+}
+
+// Продолжить сессию щелчком. Идущая второй раз не открывается: состояние из данных («идёт» — ответ, «фон» — ждёт
+// фоновую задачу), у Claude ещё и по файлу-отметке начала ответа (cycleWelcome.liveMarkersDir). Claude — во вкладке
+// Claude Code, без расширения — в терминале; Codex и OpenCode — в терминале этого окна, открытая отсюда — тот же.
+const resumed = new Map();
+const dirOk = d => { try { return Boolean(d) && fs.statSync(d).isDirectory(); } catch (e) { return false; } };
+function resumeInTerminal(a) {
+  const was = resumed.get(a.sid);
+  if (was && was.exitStatus === undefined) return was.show();
+  if (!dirOk(a.cwd)) return vscode.window.showWarningMessage(`Сессии: папки сессии нет на диске — ${a.cwd}`);
+  const t = vscode.window.createTerminal({ name: `${a.name} · ${path.basename(a.cwd)}`, cwd: a.cwd });
+  resumed.set(a.sid, t);
+  t.show();
+  t.sendText(a.text, true);
+}
+async function openAnySession(s) {
+  const a = команды.открытиеСессии(s);
+  if (!a) return vscode.window.showWarningMessage('Сессии: эту сессию открыть нельзя — неизвестный id или обвязка.');
+  if (s.состояние === 'идёт' || s.состояние === 'фон')
+    return vscode.window.showInformationMessage('Сессии: сессия идёт сейчас — второй раз не открываю.');
+  if (a.kind === 'claude') {
+    if (команды.отвечаетСейчас(настройки.папкаОтметок(get), a.sid, Date.now()))
+      return vscode.window.showInformationMessage('Сессии: сессия отвечает сейчас — второй раз не открываю. Если ответ прерван (Esc), откройте её вручную: ' + a.text);
+    try { return await vscode.commands.executeCommand('claude-vscode.editor.open', a.sid); } catch (e) {
+      return resumeInTerminal(a);   // нет расширения Claude Code — терминал
+    }
+  }
+  return resumeInTerminal(a);
 }
 
 // ── Модуль серверов: порты из cycleWelcome.servers и, по cycleWelcome.checkMachine, диск и ОЗУ этой машины ───────
@@ -307,7 +407,7 @@ async function render(ext, webview, step) {
   }
   if (navProjItems) nav += navProj + navProjItems;
   if (sections) sections.refresh(steps);
-  // меню слева — только по настройке: разделы живут в панели «Цикл-Про» в Explorer
+  // меню слева — только по настройке: разделы живут в панели «Цикл-Про» на Activity Bar
   const navHtml = get('navInTab') ? `<nav>${nav}</nav>` : '';
   return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
@@ -386,7 +486,7 @@ async function render(ext, webview, step) {
     const btn = document.querySelector('nav button[data-step="' + id + '"]');
     if (btn) btn.classList.add('on');
     api.setState(Object.assign({}, api.getState(), { step: id }));
-    api.postMessage({ cmd: 'cycleWelcome.stepChanged', step: id });   // панель в Explorer выделит раздел
+    api.postMessage({ cmd: 'cycleWelcome.stepChanged', step: id });   // панель «Цикл-Про» выделит раздел
   }
   window.addEventListener('message', e => { if (e.data && e.data.type === 'go') go(e.data.step); });
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.step));
@@ -489,7 +589,7 @@ async function show(ext, step = FIRST) {
   await setup(ext, p, step);
 }
 
-// Щелчок по разделу в панели Explorer: вкладка есть — показать и перейти, нет — открыть сразу на разделе.
+// Щелчок по разделу в панели «Цикл-Про»: вкладка есть — показать и перейти, нет — открыть сразу на разделе.
 async function goStep(ext, id) {
   if (!панель.известный(windowSteps(), id)) return;
   if (!panel) {
@@ -546,12 +646,27 @@ function activate(context) {
   watchPult(context);
   sections = new Sections();
   sectionsView = vscode.window.createTreeView('cycleWelcome.sections', { treeDataProvider: sections });
+  sessionsTree = new Sessions();
+  sessionsView = vscode.window.createTreeView('cycleWelcome.sessions', { treeDataProvider: sessionsTree });
+  watchSessions(context);
+  autoRebuild(context);
   context.subscriptions.push(
+    sessionsView,
+    // данных панели ещё нет (первый запуск, данные монитора 2.0) — собрать, иначе — как у вкладки
+    sessionsView.onDidChangeVisibility(e => { if (e.visible) { if (!autoFailed && !fs.existsSync(sessionsFile())) rebuildPult(); else rebuildIfStale(); } }),
+    vscode.commands.registerCommand('cycleWelcome.openAnySession', openAnySession),
+    vscode.commands.registerCommand('cycleWelcome.sessionsRefresh', () => { autoFailed = false; return rebuildPult().then(() => sessionsTree.refresh()); }),
+    vscode.commands.registerCommand('cycleWelcome.sessionsOnlyOpen', () => { sessionsTree.filter.незакрытые = true; showFilter(); }),
+    vscode.commands.registerCommand('cycleWelcome.sessionsShowAll', () => { sessionsTree.filter.незакрытые = false; showFilter(); }),
+    vscode.commands.registerCommand('cycleWelcome.sessionsSearch', askSearch),
+    vscode.commands.registerCommand('cycleWelcome.sessionsClearFilter', () => { sessionsTree.filter = { незакрытые: false, поиск: '' }; showFilter(); }),
+    ...меню.регистрировать(vscode),
     sectionsView,
     sectionsView.onDidChangeVisibility(e => { if (e.visible) selectInPanel(); }),
     vscode.workspace.onDidChangeConfiguration(async e => {
       if (!e.affectsConfiguration('cycleWelcome')) return;
-      const monitor = ['projectsRoot', 'pythonPath', 'personalProjects', 'hiddenProjects', 'p1Limit', 'thresholds', 'pipelines', 'commandsFile', 'serverStatusFile']
+      const monitor = ['projectsRoot', 'pythonPath', 'personalProjects', 'hiddenProjects', 'p1Limit', 'thresholds', 'pipelines', 'commandsFile', 'serverStatusFile',
+        'liveMarkersDir', 'claudeProjectsDir', 'codexSessionsDb', 'opencodeSessionsDb', 'externalNames']
         .some(k => e.affectsConfiguration('cycleWelcome.' + k));
       if (monitor) { autoFailed = false; rebuildPult(); }
       if (e.affectsConfiguration('cycleWelcome.servers') || e.affectsConfiguration('cycleWelcome.checkMachine')) checkLive();
