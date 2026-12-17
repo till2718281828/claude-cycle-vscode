@@ -218,9 +218,11 @@ test('два JSON с одним id (через загрузить): второй
 const { без_повторов } = require('../проектные-разделы.js');
 
 test('без_повторов: один файл под разными записями пути — один раз, первая запись; порядок прежний', () => {
-  const пути = ['C:\\a\\x.json', 'C:\\a\\y.json', 'c:\\A\\X.json', 'C:\\a\\b\\..\\x.json'];
+  // пути — средствами path текущей ОС: на Linux обратная косая черта не разделитель (CI идёт на ubuntu)
+  const к = path.resolve('a');
+  const пути = [path.join(к, 'x.json'), path.join(к, 'y.json'), path.join(к, 'X.JSON'), path.join(к, 'b', '..', 'x.json')];
   const итог = без_повторов(пути);
-  assert.deepStrictEqual(итог, ['C:\\a\\x.json', 'C:\\a\\y.json']);
+  assert.deepStrictEqual(итог, [пути[0], пути[1]]);
   assert.ok(итог[0] === пути[0] && итог[1] === пути[1], 'те же строки, что в исходном списке, в том же порядке');
   assert.strictEqual(пути.length, 4, 'исходный список не меняется');
 });
