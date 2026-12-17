@@ -76,9 +76,9 @@ def test_data_errors(data):
 
 def test_counts(data):
     c = data["counts"]
-    # 2.1: «ждёт» — «ждёт вас», «в работе» с `ждёт:` и черновики (утвердить план): допущения бюджета, курсовые разницы
-    # (ждут банк) и два черновика
-    assert (c["overdue"], c["wait"], c["ready"], c["p1"], c["p1_limit"], c["signals"]) == (1, 4, 2, 4, 3, 2)
+    # 2.1: «ждёт» — «ждёт вас», «в работе» с `ждёт:` и черновики (утвердить план): допущения бюджета, четыре плана на СТОПе
+    # для каскада «Когда понадобитесь», курсовые разницы (ждут банк) и два черновика
+    assert (c["overdue"], c["wait"], c["ready"], c["p1"], c["p1_limit"], c["signals"]) == (1, 8, 2, 4, 3, 2)
     assert c["no_due"] == 2          # отложенный пакет и черновик учётной политики
     assert c["backlog"] == 9
     assert [s["уровень"] for s in proj(data, "Казначейство")["sig"]] == ["crit", "warn"]
@@ -110,7 +110,7 @@ def test_now_and_stage(data):
     # 2.1: ведущий план — тот, где агент работает (фоновая задача платёжного календаря), а не «к проверке»
     assert proj(data, "Казначейство")["now"]["kind"] == "exec"
     assert proj(data, "Закрытие месяца")["now"]["text"] == "исполнение 2/4"
-    assert proj(data, "Отчётность для банка")["now"]["kind"] == "start"
+    assert proj(data, "Отчётность для банка")["now"]["kind"] == "stop"      # пояснения МСФО на СТОПе раньше старта ковенантов
     assert proj(data, "Учётная политика")["now"]["kind"] == "plan"
     assert proj(data, "Справочники")["now"]["kind"] == "quiet" and proj(data, "Справочники")["no_next"] is True
     assert proj(data, "Обучение")["cycle"] is False and proj(data, "Обучение")["personal"] is True
@@ -125,7 +125,7 @@ def test_conveyors(data):
 
 def test_activity_and_dirty(data):
     k = proj(data, "Казначейство")
-    assert sum(k["activity"]["commits"]) == 13 and sum(k["activity"]["sessions"]) == 6
+    assert sum(k["activity"]["commits"]) == 14 and sum(k["activity"]["sessions"]) == 6
     assert k["dirty"] == 2 and k["commit"] == "2026-11-15"
     assert sum(proj(data, "Обучение")["activity"]["commits"]) == 0
 
@@ -222,9 +222,9 @@ def test_server_tile_on_demo(data):
     assert [w["text"] for w in v["why"]] == ["commit памяти 87 %", "ждёт перезагрузки после обновлений"]
     assert v["level"] == "warn" and v["backup"]["last"] == "2026-11-15"
     assert len(v["history"]["days"]) == 30 and v["history"]["disk_free_gb"].count(None) == 2
-    # 2.1: «Нужно вам» — только ваши действия (4 задачи полосы «сейчас» и срочный сигнал); строки сервера — в предупреждениях.
+    # 2.1: «Нужно вам» — только ваши действия (8 задач полосы «сейчас» и срочный сигнал); строки сервера — в предупреждениях.
     # Не в «сейчас»: закрытие октября (агент работает, понадобитесь после шагов), платёжный календарь (фон), курсовые разницы (банк)
-    assert data["counts"]["attention"] == 4 + 1
+    assert data["counts"]["attention"] == 8 + 1
     assert data["counts"]["warnings"] >= len(v["why"])
 
 
@@ -279,6 +279,24 @@ def test_new_states_on_demo(data):
     assert d["line"] == "Долг: 4 · просрочен 2 · за неделю +3/−1 " + d["arrow"] and d["arrow"]
     assert [w["week"] for w in d["weeks"]][-2:] == ["2026-11-09", "2026-11-16"]
     assert not [e for e in data["errors"] if e["kind"] in ("долг", "оценка", "сбой")]
+
+
+def test_cascade_on_demo(data):
+    """«Когда понадобитесь» на демо — как в работе: ваши действия по многим планам идут одной очередью (каскад), время на
+    СТОПе — по истории закрытых СТОПов в журналах, шаги агента разной длины."""
+    q = data["queue"]
+    assert len(q) == 14 and round(sum(x["p50"] for x in q)) == 216              # «14 действий · ≈3 ч 36 мин»
+    for prev, nxt in zip(q, q[1:]):                                              # вы одна: следующее — не раньше конца прошлого
+        assert nxt["a"] >= prev["b"]
+    # чтение (26), решение (10), прочее по всем СТОПам (20) — из 22 закрытых СТОПов в журналах; запуск и закрытие — 1 мин
+    assert {x["p50"] for x in q} == {1, 10, 20, 26}
+    assert {(x["p50"], x["n"]) for x in q if x["n"]} == {(10, 10), (26, 11), (20, 22)}  # наблюдений: решение, чтение, все
+    on = [x for x in data["tasks"] if (x.get("forecast") or {}).get("on_scale")]
+    assert len(on) == 9
+    firsts = sorted(x["forecast"]["items"][0]["a"] for x in on if x["forecast"]["items"] and x["forecast"]["items"][0]["a"])
+    assert len(set(firsts)) >= 6                                                 # каскад: планы начинают в разное время
+    agent = {i["p50"] for x in on for i in x["forecast"]["items"] if i["state"] in ("after", "auto") and i["p50"]}
+    assert len(agent) >= 6 and max(agent) >= 3 * min(agent)                      # шаги разной длины
 
 
 def test_sessions_panel_on_demo(data):

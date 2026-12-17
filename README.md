@@ -42,7 +42,7 @@ AI-агент похож на сильного новичка: работает 
 | у плана статус и несколько признаков | **одно «что дальше»** у плана: запустить, проверить, закрыть, допустить, решить, ждать |
 | «Нужно вам» считал всё, что ждёт | **честная очередь**: только ваши действия, с возрастом ожидания; «ждёт внешнего» — отдельным разделом |
 | — | **«Агент работает» и «Скоро понадобитесь»**: идущие и фоновые сессии Claude Code по плану |
-| — | **шкала «Когда понадобитесь»**: прогноз по отметкам ⏱ прошлых шагов, «не позже» по разбросу; мало истории — «мало данных» |
+| — | **шкала «Когда понадобитесь»**: ваши действия по всем планам одной очередью — каскад: план ждёт, пока вы заняты другим, потом идут его шаги; длительность шага — по отметкам ⏱ прошлых шагов, ваше время на СТОПе — по истории закрытых СТОПов; «не позже» по разбросу; мало истории — «мало данных» |
 | — | **технический долг**: строка «Долг: N · просрочен K · за неделю +a/−b» и ход по неделям |
 | — | **панель «Сессии»** на своей иконке: проект → план → сессия Claude Code, Codex и OpenCode; щелчок продолжает сессию |
 | — | **меню Explorer**: «Открыть в Excel / Word / PowerPoint» и «Отправить в Claude…» |
@@ -78,7 +78,7 @@ AI-агент похож на сильного новичка: работает 
 | Цикл работы | фазы задачи и команды цикла, профили проектов, схемы «кто что делает» и «один шаг», клавиши и правила |
 | Контур данных | какой репозиторий что хранит, откуда берёт и кому отдаёт, и как по ним проходит месяц — [демо-пример](docs/repos.md) |
 
-![Цикл работы: фазы задачи и кто что делает](docs/img/cycle.png)
+![Цикл работы: фазы задачи, проверка плана советом моделей и кто что делает](docs/img/cycle.png)
 
 *Решения и «ок» — за человеком, работа — за Claude, проверка — за отдельным проверяющим с чистым контекстом.
 Замечания возвращают в тот же план, а не порождают новый.*
@@ -353,7 +353,8 @@ task cycle (discovery → questions → plan → step-by-step execution → inde
 data contour. Buttons open Claude Code with a pre-typed prompt or a terminal in the project folder — Enter is yours.
 
 New in 2.1: one "what next" state per plan, an honest "needs you" queue with waiting age, live and background
-agent sessions, a "when you'll be needed" forecast from ⏱ step marks, a technical-debt line with weekly trend,
+agent sessions, a "when you'll be needed" forecast (your actions across all plans as one queue, step times from ⏱
+marks, your time per stop from past stops), a technical-debt line with weekly trend,
 a "Sessions" panel (Claude Code, Codex, OpenCode) and Explorer menu items for Office files and "Send to Claude…".
 
 Works right away on a fictional demo company; point `cycleWelcome.projectsRoot` at your projects folder to see
