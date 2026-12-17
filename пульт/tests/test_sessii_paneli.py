@@ -9,7 +9,8 @@ from pult_tree import S
 
 Z = S.сессии_планов
 П = S.сессии_панели
-ROOT = Path(r"C:\Projects")
+ROOT = Path("/Projects").resolve()          # корень проектов в путях этой ОС: C:\Projects или /Projects
+OUT = str(Path("/Другое").resolve())        # папка вне корня проектов
 NOW = dt.datetime(2026, 12, 9, 12, 0)
 FILES = {"П/2026-12-01-a": ROOT / "П/_Служебное/Планы/2026-12-01-a.md",
          "П/2026-12-02-b": ROOT / "П/_Служебное/Планы/2026-12-02-b.md",
@@ -20,7 +21,7 @@ TASKS = [{"id": "П/2026-12-01-a", "p": "П", "t": "План А", "st": "в ра
          {"id": "Q/2026-10-01-old", "p": "Q", "t": "Старый открытый", "st": "отложен", "next": None, "file": "o.md"}]
 
 
-def rec(tmp_path, sid, day, plan=None, cwd=r"C:\Projects\П", title=None):
+def rec(tmp_path, sid, day, plan=None, cwd=str(ROOT / "П"), title=None):
     """Запись указателя по маленькому журналу: правка плана plan (путь под ROOT) в день day."""
     rows = [{"type": "user", "message": {"content": "Начни"}}]
     if title:
@@ -45,11 +46,11 @@ def test_окно_и_открытые_планы(tmp_path):
          "a2": rec(tmp_path, "a2", "2026-12-07", "П/2026-12-01-a"),
          "b1": rec(tmp_path, "b1", "2026-12-05", "П/2026-12-02-b"),
          "free": rec(tmp_path, "free", "2026-12-06"),
-         "old-open": rec(tmp_path, "old-open", "2026-09-01", "Q/2026-10-01-old", cwd=r"C:\Projects\Q"),
-         "old-closed": rec(tmp_path, "old-closed", "2026-09-01", "Q/2026-10-02-closed", cwd=r"C:\Projects\Q"),
-         "fresh-closed": rec(tmp_path, "fresh-closed", "2026-12-01", "Q/2026-10-02-closed", cwd=r"C:\Projects\Q"),
-         "outside": rec(tmp_path, "outside", "2026-12-04", cwd=r"D:\Другое"),
-         "outside-plan": rec(tmp_path, "outside-plan", "2026-12-04", "П/2026-12-01-a", cwd=r"D:\Другое")}
+         "old-open": rec(tmp_path, "old-open", "2026-09-01", "Q/2026-10-01-old", cwd=str(ROOT / "Q")),
+         "old-closed": rec(tmp_path, "old-closed", "2026-09-01", "Q/2026-10-02-closed", cwd=str(ROOT / "Q")),
+         "fresh-closed": rec(tmp_path, "fresh-closed", "2026-12-01", "Q/2026-10-02-closed", cwd=str(ROOT / "Q")),
+         "outside": rec(tmp_path, "outside", "2026-12-04", cwd=OUT),
+         "outside-plan": rec(tmp_path, "outside-plan", "2026-12-04", "П/2026-12-01-a", cwd=OUT)}
     # у отвечающей a1 есть и строка фона другого плана — она всё равно «идёт»
     d = build(tmp_path, r, live=[{"sid": "a1"}, {"sid": "b1", "bg": {"desc": "x"}}, {"sid": "a1", "bg": {"desc": "y"}}])
     by = {s["id"]: s for s in d["сессии"]}
